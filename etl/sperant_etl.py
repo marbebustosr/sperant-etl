@@ -704,7 +704,10 @@ def extract_lead_details(
                 OVER (PARTITION BY i.cliente_id ORDER BY i.fecha_creacion DESC
                       ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
                 ) AS nivel_interes,
-            FIRST_VALUE(i.razon_desistimiento)
+            -- Último motivo NO vacío: las notas del bot (🤖/💬) y la «🔧 Corrección de origen»
+            -- del 16-nov copian el nivel pero no el motivo; tomar la última fila a secas
+            -- borraba el motivo que la asesora sí registró (Roma oct-nov: 38 de 38).
+            FIRST_VALUE(NULLIF(TRIM(i.razon_desistimiento), '') IGNORE NULLS)
                 OVER (PARTITION BY i.cliente_id ORDER BY i.fecha_creacion DESC
                       ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
                 ) AS razon_desistimiento
