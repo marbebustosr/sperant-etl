@@ -542,6 +542,9 @@ def extract_lead_details(
               OR (i.origen = 'manual'       AND i.tipo_interaccion = 'creación de cliente')
               OR (i.origen = 'sperant_chat' AND i.tipo_interaccion = 'creación de cliente')
               OR (i.origen = 'api'          AND i.tipo_interaccion = 'creación de cliente')
+              OR (i.origen = 'api'          AND i.tipo_interaccion = 'api'
+                  AND NULLIF(TRIM(i.segmento), '') IN ('Nuevo', 'Recontactado')
+                  AND NULLIF(TRIM(i.observacion), '') IS NULL)
               OR (i.origen = 'portalinmobiliario' AND i.tipo_interaccion IN ('creación de cliente','portal inmobiliario'))
               OR i.tipo_interaccion IN ('visita al proyecto','visita a feria','visita a oficinas')
               )
@@ -557,6 +560,14 @@ def extract_lead_details(
         # de 9 en Melgar, y sus citas salían en blanco en TunApp (auditoría de Alonso).
         # 'portal inmobiliario' sin 'creación de cliente' = cliente que ya existía y
         # vuelve por un portal a este proyecto: también es lead del proyecto.
+        # NOTE: alta por API sin 'creación de cliente' added 2026-12-02 — cuando un
+        # cliente que ya existe en otro proyecto entra por un formulario o integración,
+        # Sperant no crea el cliente: deja una interacción origen='api',
+        # tipo_interaccion='api' con segmento 'Nuevo' o 'Recontactado', sin asesor ni
+        # observación. Quedaban fuera de la cosecha: Borgoño nov-2026 traía 42 de 87
+        # leads (47 recontactados fuera); Roma 9, Melgar 4, Palacios 3. Se exige la
+        # observación vacía para no contar las notas que escribe el conector (🤖, 💬, 🔧),
+        # que también entran por API.
 
     query = f"""
     WITH
@@ -867,7 +878,7 @@ def extract_lead_details(
             WHEN cp.origen = 'fblead_ads'                                       THEN 'META_ADS'
             WHEN cp.origen = 'manual'       AND cp.tipo_interaccion = 'creación de cliente' THEN 'MANUAL'
             WHEN cp.origen = 'sperant_chat' AND cp.tipo_interaccion = 'creación de cliente' THEN 'CHAT'
-            WHEN cp.origen = 'api'          AND cp.tipo_interaccion = 'creación de cliente' THEN 'API'
+            WHEN cp.origen = 'api'          AND cp.tipo_interaccion IN ('creación de cliente','api') THEN 'API'
             WHEN cp.origen = 'portalinmobiliario'                                THEN 'PORTAL'
             WHEN cp.tipo_interaccion IN ('visita al proyecto','visita a oficinas')          THEN 'SALA_VENTAS'
             WHEN cp.tipo_interaccion = 'visita a feria'                          THEN 'FERIA'
