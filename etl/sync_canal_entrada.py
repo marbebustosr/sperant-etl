@@ -20,11 +20,20 @@ def main() -> int:
     if not TOK:
         print("SPERANT_API_TOKEN no configurado: se omite el canal de entrada")
         return 0
-    r = requests.post(f"{SB}/rest/v1/rpc/compradores_ids", headers=H, json={}, timeout=60)
-    if not r.ok:
-        print(f"compradores_ids → {r.status_code}: {r.text[:400]}")
+    # Proyecto por proyecto: todos juntos pasan del statement_timeout del API (57014, 03-dic-2026).
+    r = requests.get(f"{SB}/rest/v1/tuna_focal_projects?select=sperant_project_id&sperant_code=not.is.null"
+                     "&sperant_project_id=not.is.null&activo=not.is.false", headers=H, timeout=60)
     r.raise_for_status()
-    ids = [x["sperant_cliente_id"] for x in r.json()]
+    ids = set()
+    for p in r.json():
+        o = requests.post(f"{SB}/rest/v1/rpc/origen_ventas_proyecto", headers=H,
+                          json={"p_project": p["sperant_project_id"]}, timeout=60)
+        if not o.ok:
+            print(f"  origen_ventas_proyecto {p['sperant_project_id']} → {o.status_code}: {o.text[:200]}")
+            continue
+        for fila in o.json():
+            ids.update(fila.get("clientes") or [])
+    ids = sorted(ids)
     filas, errores = [], 0
     for cid in ids:
         try:
