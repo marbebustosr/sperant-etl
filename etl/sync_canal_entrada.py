@@ -21,6 +21,8 @@ def main() -> int:
         print("SPERANT_API_TOKEN no configurado: se omite el canal de entrada")
         return 0
     r = requests.post(f"{SB}/rest/v1/rpc/compradores_ids", headers=H, json={}, timeout=60)
+    if not r.ok:
+        print(f"compradores_ids → {r.status_code}: {r.text[:400]}")
     r.raise_for_status()
     ids = [x["sperant_cliente_id"] for x in r.json()]
     filas, errores = [], 0
