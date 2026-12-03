@@ -67,15 +67,6 @@ jobs:
           ONLY_PROJECTS: ${{ github.event.client_payload.only_projects || github.event.inputs.only_projects || '' }}
         run: python etl/sperant_etl.py
 
-      # 03-dic-2026: canal de entrada de los compradores (origen de las ventas en el informe).
-      - name: Canal de entrada de compradores
-        continue-on-error: true
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-          SPERANT_API_TOKEN: ${{ secrets.SPERANT_API_TOKEN }}
-        run: python etl/sync_canal_entrada.py
-
       # 🔴 Un solo hilo, no un issue por caída. Antes se creaba uno nuevo en cada
       # fallo: 41 abiertos entre abr y sep-2026, todos titulados «ETL failed» y con
       # un cuerpo que sólo traía el run id. Nadie los miraba, así que la caída del
