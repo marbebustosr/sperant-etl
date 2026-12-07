@@ -1,0 +1,142 @@
+name: Diagnose Redshift — alcance de STRN (Paraíso)
+
+# 7-dic-2026. La copia de STRN solo trae clientes de Meta con «paraiso» en la campaña: los que la
+# asesora crea a mano (visita directa, referido) no llegan a Supabase ni a TunApp → Citas.
+# Antes de abrir el filtro, medir qué hay en STRN: canales de alta, campañas que no son Paraíso,
+# clientes de Pérez de Tudela (Andrea los anota en STRN con una nota) y eventos sin proyecto.
+# Solo lectura. La única entrada (fecha) viaja por env y se valida con una regex.
+
+on:
+  workflow_dispatch:
+    inputs:
+      desde:
+        description: "Fecha desde (YYYY-MM-DD)"
+        required: false
+        default: "2026-06-01"
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install psycopg2-binary
+
+      - name: Run diagnostic
+        env:
+          REDSHIFT_HOST: ${{ secrets.REDSHIFT_HOST }}
+          REDSHIFT_PORT: ${{ secrets.REDSHIFT_PORT }}
+          REDSHIFT_DB:   ${{ secrets.REDSHIFT_DB }}
+          REDSHIFT_USER: ${{ secrets.REDSHIFT_USER }}
+          REDSHIFT_PASSWORD: ${{ secrets.REDSHIFT_PASSWORD }}
+          DESDE: ${{ github.event.inputs.desde }}
+        run: |
+          python - <<'EOF'
+          import os, re, psycopg2
+          desde = os.environ.get("DESDE") or "2026-06-01"
+          assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", desde)
+          conn = psycopg2.connect(host=os.environ["REDSHIFT_HOST"], port=int(os.environ["REDSHIFT_PORT"]),
+                                  dbname=os.environ["REDSHIFT_DB"], user=os.environ["REDSHIFT_USER"],
+                                  password=os.environ["REDSHIFT_PASSWORD"], connect_timeout=30, sslmode="require")
+          cur = conn.cursor()
+          def q(titulo, sql):
+              print(f"\n=== {titulo} ===")
+              cur.execute(sql)
+              cols = [d[0] for d in cur.description]
+              print("  " + " | ".join(cols))
+              for r in cur.fetchall():
+                  print("  " + " | ".join("" if v is None else str(v)[:70] for v in r))
+
+          TUDELA = "(LOWER(i.observacion) LIKE '%tudela%' OR LOWER(i.observacion) LIKE '%san isidro%' OR LOWER(i.observacion) LIKE '%pdt%')"
+
+          q("1. Altas en STRN por canal (primer toque de alta por cliente)", f"""
+            WITH alta AS (
+              SELECT cliente_id, origen, utm_campaign,
+                     ROW_NUMBER() OVER (PARTITION BY cliente_id ORDER BY fecha_creacion) rn
+                FROM tuna.interacciones
+               WHERE codigo_proyecto = 'STRN' AND fecha_creacion >= '{desde}'
+                 AND tipo_interaccion IN ('creación de cliente','facebook','api','portal inmobiliario')
+            )
+            SELECT COALESCE(origen,'?') AS origen,
+                   CASE WHEN origen IN ('fblead_ads','fblead') THEN
+                        CASE WHEN utm_campaign ILIKE '%paraiso%' THEN 'meta paraiso' ELSE 'meta otra campaña' END
+                   ELSE 'no meta' END AS grupo,
+                   COUNT(*) AS clientes
+              FROM alta WHERE rn = 1 GROUP BY 1, 2 ORDER BY 3 DESC
+          """)
+
+          q("2. Campañas de Meta en STRN que NO dicen «paraiso»", f"""
+            SELECT COALESCE(utm_campaign,'(sin campaña)') AS campana, COUNT(DISTINCT cliente_id) AS clientes,
+                   MIN(fecha_creacion)::date AS desde, MAX(fecha_creacion)::date AS hasta
+              FROM tuna.interacciones
+             WHERE codigo_proyecto = 'STRN' AND origen IN ('fblead_ads','fblead')
+               AND COALESCE(utm_campaign,'') NOT ILIKE '%paraiso%' AND fecha_creacion >= '{desde}'
+             GROUP BY 1 ORDER BY 2 DESC LIMIT 25
+          """)
+
+          q("3. Clientes de STRN con nota de Pérez de Tudela / San Isidro", f"""
+            SELECT COUNT(DISTINCT i.cliente_id) AS clientes FROM tuna.interacciones i
+             WHERE i.codigo_proyecto = 'STRN' AND i.fecha_creacion >= '{desde}' AND {TUDELA}
+          """)
+
+          q("4. Clientes de STRN dados de alta a mano (no Meta) desde 1-sep: ¿Paraíso o Tudela?", f"""
+            WITH alta AS (
+              SELECT cliente_id, origen, fecha_creacion,
+                     ROW_NUMBER() OVER (PARTITION BY cliente_id ORDER BY fecha_creacion) rn
+                FROM tuna.interacciones
+               WHERE codigo_proyecto = 'STRN' AND tipo_interaccion = 'creación de cliente'
+                 AND origen NOT IN ('fblead_ads','fblead') AND fecha_creacion >= '2026-09-01'
+            ),
+            resumen AS (
+              SELECT i.cliente_id,
+                     MAX(CASE WHEN {TUDELA} THEN 1 ELSE 0 END) AS tudela,
+                     MAX(CASE WHEN i.codigo_unidad LIKE 'STRN-%' THEN 1 ELSE 0 END) AS unidad_paraiso,
+                     MAX(CASE WHEN i.tipo_interaccion IN ('visita al proyecto','visita a oficinas') THEN 1 ELSE 0 END) AS visita,
+                     MAX(CASE WHEN i.segmento = 'VISITA' THEN 1 ELSE 0 END) AS seg_visita,
+                     MAX(CASE WHEN i.origen IN ('fblead_ads','fblead') AND i.utm_campaign ILIKE '%paraiso%' THEN 1 ELSE 0 END) AS meta_paraiso,
+                     COUNT(*) AS n
+                FROM tuna.interacciones i
+               WHERE i.codigo_proyecto = 'STRN' AND i.cliente_id IN (SELECT cliente_id FROM alta WHERE rn = 1)
+               GROUP BY 1
+            )
+            SELECT a.cliente_id, a.origen, a.fecha_creacion::date AS alta, c.nombres,
+                   r.tudela, r.unidad_paraiso, r.visita, r.seg_visita, r.meta_paraiso, r.n
+              FROM alta a JOIN resumen r ON r.cliente_id = a.cliente_id
+              LEFT JOIN tuna.clientes c ON c.id = a.cliente_id
+             WHERE a.rn = 1 ORDER BY a.fecha_creacion DESC LIMIT 80
+          """)
+
+          q("5. Eventos SIN proyecto desde 1-nov, por tipo y estado", """
+            SELECT COALESCE(tipo_evento,'?') AS tipo_evento, COALESCE(estado,'?') AS estado, COUNT(*) AS n
+              FROM tuna.interacciones
+             WHERE codigo_proyecto IS NULL AND tipo_interaccion = 'creacion de evento' AND fecha_creacion >= '2026-11-01'
+             GROUP BY 1, 2 ORDER BY 3 DESC
+          """)
+
+          q("6. Eventos con proyecto desde 1-nov, por proyecto/tipo/estado", """
+            SELECT codigo_proyecto, COALESCE(tipo_evento,'?') AS tipo_evento, COALESCE(estado,'?') AS estado, COUNT(*) AS n
+              FROM tuna.interacciones
+             WHERE codigo_proyecto IS NOT NULL AND tipo_interaccion = 'creacion de evento' AND fecha_creacion >= '2026-11-01'
+             GROUP BY 1, 2, 3 ORDER BY 1, 4 DESC
+          """)
+
+          q("7. Eventos sin proyecto de clientes de STRN desde 15-nov (¿son citas?)", """
+            SELECT e.cliente_id, e.fecha_creacion, e.fecha_programada, e.tipo_evento, e.estado, e.nombres_usuario,
+                   LEFT(e.observacion, 60) AS obs
+              FROM tuna.interacciones e
+             WHERE e.codigo_proyecto IS NULL AND e.tipo_interaccion = 'creacion de evento'
+               AND e.fecha_creacion >= '2026-11-15'
+               AND e.cliente_id IN (SELECT DISTINCT cliente_id FROM tuna.interacciones WHERE codigo_proyecto = 'STRN')
+             ORDER BY e.fecha_creacion DESC LIMIT 40
+          """)
+
+          q("8. Paso a VISITA en STRN desde 1-nov (qué interacción lo acompaña)", """
+            SELECT i.cliente_id, i.fecha_creacion, i.origen, i.tipo_interaccion, i.segmento, i.nombres_usuario,
+                   LEFT(i.observacion, 60) AS obs
+              FROM tuna.interacciones i
+             WHERE i.codigo_proyecto = 'STRN' AND i.segmento = 'VISITA' AND i.fecha_creacion >= '2026-11-01'
+             ORDER BY i.cliente_id, i.fecha_creacion LIMIT 80
+          """)
+          EOF
