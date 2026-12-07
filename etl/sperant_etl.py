@@ -84,8 +84,13 @@ ONLY_PROJECTS     = [c.strip().upper() for c in os.environ.get("ONLY_PROJECTS", 
 
 # ---------------------------------------------------------------------------
 # Project mapping: Sperant code → Supabase project_id
-# For STRN (Strena), we filter by utm_campaign ILIKE '%paraiso%'
-# to isolate the Paraíso campaign (which has its own Supabase project)
+# STRN (Strena) = Paraíso. Hasta el 7-dic-2026 se filtraba por utm_campaign ILIKE '%paraiso%' para
+# aislar la campaña de Meta, y eso dejaba fuera a los clientes que la asesora crea a mano (visita
+# directa, referido) y a los del chat de Sperant: sus visitas nunca llegaban a TunApp → Citas (caso
+# Ronald Huaman 33326 y Emilia Rodríguez 33251, 4-dic). Medido el 7-dic (diagnose_strn_alcance.yml):
+# desde jun-2026 todas las altas de Meta en STRN son de campañas «paraiso» (1221) y las que quedaban
+# fuera eran 39 del chat y 20 a mano, ninguna de Pérez de Tudela. Por eso STRN va sin filtro, como
+# los demás proyectos (MB: «lo que sea en Sperant se refleje en TunApp»).
 # ---------------------------------------------------------------------------
 PROJECTS = [
     {
@@ -110,7 +115,7 @@ PROJECTS = [
         "sperant_code":  "STRN",
         "supabase_id":   "77543873-1d68-4eda-bda1-cf0a55883f24",
         "nombre":        "04 Paraiso",
-        "utm_filter":    "paraiso",   # utm_campaign ILIKE '%paraiso%'
+        "utm_filter":    None,        # 7-dic-2026: sin filtro (ver arriba)
     },
     {
         "sperant_code":  "GEMMA",
