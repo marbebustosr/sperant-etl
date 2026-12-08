@@ -347,6 +347,12 @@ def _rpc_post(nombre: str, payload: str, timeout: int = 120):
             ultimo_error = RuntimeError(f"HTTP {resp.status_code}")
             continue
 
+        # 7-dic-2026: un 500 con «canceling statement due to statement timeout» NO es determinista: la base estaba
+        # ocupada (la carga de las 14:15 murió así en upsert_sperant_leads y la siguiente salió bien). Se reintenta.
+        if resp.status_code == 500 and _es_timeout_de_base(resp) and intento < RPC_REINTENTOS:
+            ultimo_error = RuntimeError("HTTP 500 (statement timeout)")
+            continue
+
         # 🔴 «Recuperado» sólo si de verdad se recuperó. Al agotar los reintentos
         # se sale por acá con el último 502 encima, y decir «recuperado» ahí es
         # exactamente el log engañoso que hizo que el 502 del 1-sep pasara 30 h
@@ -362,6 +368,14 @@ def _rpc_post(nombre: str, payload: str, timeout: int = 120):
         return resp
 
     return resp  # inalcanzable; el bucle sale por return o por raise
+
+
+def _es_timeout_de_base(resp) -> bool:
+    """500 por «statement timeout» de Postgres: pasajero, se puede reintentar (los upserts son idempotentes)."""
+    try:
+        return "statement timeout" in (resp.text or "")
+    except Exception:
+        return False
 
 
 def _renovar_oidc() -> None:

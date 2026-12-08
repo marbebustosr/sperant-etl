@@ -53,6 +53,15 @@ class TestReintentos(unittest.TestCase):
         self.assertEqual(resp.status_code, 500)
         self.assertEqual(m.call_count, 1, "un 500 no se debe reintentar")
 
+    def test_500_por_statement_timeout_SI_se_reintenta(self):
+        """7-dic-2026: la base ocupada corta la RPC por tiempo; la corrida siguiente salió bien. Es pasajero."""
+        timeout = _resp(500)
+        timeout.text = '{"error":"canceling statement due to statement timeout","rpc":"upsert_sperant_leads"}'
+        with mock.patch.object(etl, "_rpc_post_once", side_effect=[timeout, _resp(200)]) as m:
+            resp = etl._rpc_post("upsert_sperant_leads", "{}")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(m.call_count, 2)
+
     def test_403_NO_se_reintenta(self):
         """RPC fuera de la lista blanca: determinista, no cambia al repetir."""
         with mock.patch.object(etl, "_rpc_post_once", return_value=_resp(403)) as m:
